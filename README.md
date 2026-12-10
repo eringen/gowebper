@@ -2,6 +2,9 @@
 
 A pure Go library for encoding images to WebP (VP8L) format with configurable compression levels and optional lossy quality control.
 
+Background: [Building a Pure Go WebP Encoder with Claude Code](https://eringen.com/blog/building-a-pure-go-webp-encoder-with-claude-code/).
+The encoder was also debugged and improved with Codex.
+
 ## Overview
 
 gowebper converts `image.Image` values to WebP files using the VP8L bitstream. It is implemented from scratch in pure Go with no external dependencies, not even `golang.org/x/image`. Compression effort is controlled by a `Level` (0-9) and an optional `Quality` (0-100) for lossy pre-quantization.
@@ -107,7 +110,7 @@ func encodeMany(images []image.Image, w []io.Writer) error {
 
 Convenience constants: `LevelFastest = 0`, `LevelDefault = 6`, `LevelBest = 9`.
 
-The palette transform is attempted at all levels and applied only when the image has 256 or fewer distinct colors and the palette representation is smaller than the non-palette encoding.
+The palette transform is applied at all levels when the image has 256 or fewer distinct colors. Palettes with at most 16 colors pack multiple indices into each byte, as required by VP8L.
 
 ## Quality (Lossy)
 
@@ -146,6 +149,19 @@ func (e *Encoder) Encode(w io.Writer, m image.Image) error
 ## Contributing
 
 Contributions are welcome. Please open an issue before submitting a large change. Run `go test ./...` and `go vet ./...` before sending a pull request.
+
+Compatibility tests compare every decoded RGBA channel byte, including RGB under
+fully transparent pixels. Install libwebp's `dwebp` command to run the independent
+decoder tests (`brew install webp` on macOS, `apt install webp` on Debian/Ubuntu):
+
+```sh
+CGO_ENABLED=0 GOWEBPER_REQUIRE_LIBWEBP=1 go test ./...
+CGO_ENABLED=0 go vet ./...
+```
+
+Without `dwebp`, the external checks skip unless `GOWEBPER_REQUIRE_LIBWEBP=1` is set.
+CI requires them. libwebp is only a test tool; the library has no CGo, native-library,
+Wasm, or third-party Go runtime dependency.
 
 ## License
 
