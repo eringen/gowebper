@@ -215,10 +215,9 @@ func extractLengths(n *huffNode, depth int, lengths []int) {
 
 // limitLengths adjusts lengths so none exceeds maxLen, maintaining Kraft equality.
 //
-// After clamping codes deeper than maxLen, the Kraft sum exceeds 2^maxLen
-// (overcomplete). We reduce it by lengthening codes (increasing depth).
-// The algorithm works on bit-length counts to guarantee exact Kraft equality
-// without overshoot, then reassigns lengths to individual symbols.
+// After clamping codes deeper than maxLen, the Kraft sum exceeds 2^maxLen.
+// Redistribute leaves to remove one unit of excess at a time, then reassign
+// lengths to individual symbols. Callers must have at most 2^maxLen symbols.
 func limitLengths(lengths []int, size, maxLen int) {
 	// Clamp any depths exceeding maxLen.
 	clamped := false
@@ -249,20 +248,19 @@ func limitLengths(lengths []int, size, maxLen int) {
 		return
 	}
 
-	// Reduce excess by lengthening codes from shallowest to deepest.
-	// Lengthening a code from depth d to d+1 reduces Kraft sum by 2^(maxLen-d-1).
-	// Processing largest reductions first (like binary decomposition of excess)
-	// guarantees we reach exactly 0 without overshoot.
-	for d := 1; d < maxLen && excess > 0; d++ {
-		reduction := int64(1) << (maxLen - d - 1)
-		// How many codes at depth d can we lengthen?
-		n := int(excess / reduction)
-		if n > blCount[d] {
-			n = blCount[d]
+	// Split the deepest available shorter leaf, then remove one maximum-
+	// length leaf. Splitting preserves Kraft weight and adds one leaf;
+	// removing the deepest leaf subtracts exactly one unit and restores the
+	// symbol count. Unlike greedy lengthening, this works across empty depths.
+	for excess > 0 {
+		d := maxLen - 1
+		for blCount[d] == 0 {
+			d--
 		}
-		blCount[d] -= n
-		blCount[d+1] += n
-		excess -= int64(n) * reduction
+		blCount[d]--
+		blCount[d+1] += 2
+		blCount[maxLen]--
+		excess--
 	}
 
 	// Reassign lengths to symbols based on the adjusted distribution.

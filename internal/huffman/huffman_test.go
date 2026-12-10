@@ -2,10 +2,49 @@ package huffman
 
 import (
 	"bytes"
+	"math/rand"
 	"testing"
 
 	"github.com/eringen/gowebper/internal/bitwriter"
 )
+
+func TestLengthLimitedTreesComplete(t *testing.T) {
+	check := func(freq []uint32, maxLen int) {
+		t.Helper()
+		tree := buildTreeMaxLen(freq, len(freq), maxLen)
+		sum := 0
+		for sym, length := range tree.Lengths {
+			if freq[sym] == 0 {
+				if length != 0 {
+					t.Fatalf("unused symbol %d has length %d", sym, length)
+				}
+				continue
+			}
+			if length < 1 || length > maxLen {
+				t.Fatalf("symbol %d: length %d outside [1,%d]", sym, length, maxLen)
+			}
+			sum += 1 << (maxLen - length)
+		}
+		if sum != 1<<maxLen {
+			t.Fatalf("Kraft sum %d, want %d (maxLen=%d, frequencies=%v)", sum, 1<<maxLen, maxLen, freq)
+		}
+	}
+	// The line-art benchmark produces this code-length tree. The old limiter
+	// left a Kraft sum of 130/128 because there were no leaves at depth 6.
+	check([]uint32{0, 0, 1, 2, 2, 2, 2, 1, 1, 0, 3, 60, 75, 34, 4, 0, 18, 1, 0}, 7)
+	rng := rand.New(rand.NewSource(1))
+	for _, config := range []struct{ size, maxLen int }{{19, 7}, {280, 15}, {536, 15}} {
+		for trial := 0; trial < 100; trial++ {
+			freq := make([]uint32, config.size)
+			for i := range freq {
+				if i%7 != 0 {
+					freq[i] = 1 << rng.Intn(20)
+				}
+			}
+			check(freq, config.maxLen)
+		}
+	}
+}
 
 func TestBuilder_singleSymbol(t *testing.T) {
 	b := NewBuilder(256)
