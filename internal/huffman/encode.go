@@ -23,7 +23,9 @@ func (t *Tree) WriteTo(bw *bitwriter.BitWriter) {
 		}
 	}
 
-	if nonZero <= 2 {
+	// The simple form stores symbol values in at most eight bits. Length
+	// and color-cache symbols in the green alphabet can exceed 255.
+	if nonZero <= 2 && firstSym < 256 && secondSym < 256 {
 		writeSimpleTree(bw, t.AlphabetSize, nonZero, firstSym, secondSym)
 		return
 	}
@@ -51,10 +53,10 @@ func writeSimpleTree(bw *bitwriter.BitWriter, alphabetSize, numSymbols, sym1, sy
 	// is_first_8bits: 0 if the first symbol fits in 1 bit (value 0 or 1),
 	// 1 if it needs 8 bits.
 	if sym1 > 1 {
-		bw.WriteBits(1, 1)           // is_first_8bits = 1
+		bw.WriteBits(1, 1)            // is_first_8bits = 1
 		bw.WriteBits(uint32(sym1), 8) // first_symbol (8 bits)
 	} else {
-		bw.WriteBits(0, 1)           // is_first_8bits = 0
+		bw.WriteBits(0, 1)            // is_first_8bits = 0
 		bw.WriteBits(uint32(sym1), 1) // first_symbol (1 bit)
 	}
 

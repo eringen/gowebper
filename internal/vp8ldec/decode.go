@@ -95,6 +95,20 @@ func buildHuffTree(lengths []int, alphabetSize int) (*huffTree, error) {
 	t := &huffTree{lengths: make([]int, alphabetSize), singleSym: -1}
 	copy(t.lengths, lengths)
 
+	// A single-symbol tree consumes no bits, including when serialized in
+	// the normal form (needed for symbols above 255).
+	nonZero, single := 0, -1
+	for sym, length := range lengths[:alphabetSize] {
+		if length > 0 {
+			nonZero++
+			single = sym
+		}
+	}
+	if nonZero == 1 {
+		t.singleSym = single
+		return t, nil
+	}
+
 	// Find max length.
 	for _, l := range lengths {
 		if l > t.maxLen {
@@ -353,8 +367,8 @@ func decodeVP8L(data []byte) (image.Image, error) {
 			// No data.
 		case transformPredictor, transformCrossColor:
 			tr.tileBits = int(br.readBits(3)) + 2
-			tilesW := (width + (1<<tr.tileBits) - 1) >> tr.tileBits
-			tilesH := (height + (1<<tr.tileBits) - 1) >> tr.tileBits
+			tilesW := (width + (1 << tr.tileBits) - 1) >> tr.tileBits
+			tilesH := (height + (1 << tr.tileBits) - 1) >> tr.tileBits
 			var err error
 			tr.data, err = decodeLiteralImage(br, tilesW, tilesH, false)
 			if err != nil {
@@ -598,7 +612,7 @@ func applySubGreenInverse(pixels []uint32, width, height int) {
 }
 
 func applyPredictorInverse(pixels []uint32, width, height, tileBits int, tileData []uint32) {
-	tileW := (width + (1<<tileBits) - 1) >> tileBits
+	tileW := (width + (1 << tileBits) - 1) >> tileBits
 
 	for y := 0; y < height; y++ {
 		for x := 0; x < width; x++ {
@@ -744,7 +758,7 @@ func clamp8i(v int32) uint32 {
 }
 
 func applyCrossColorInverse(pixels []uint32, width, height, tileBits int, tileData []uint32) {
-	tileW := (width + (1<<tileBits) - 1) >> tileBits
+	tileW := (width + (1 << tileBits) - 1) >> tileBits
 
 	for y := 0; y < height; y++ {
 		for x := 0; x < width; x++ {

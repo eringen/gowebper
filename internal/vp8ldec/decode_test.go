@@ -3,11 +3,49 @@ package vp8ldec
 import (
 	"bytes"
 	"encoding/binary"
+	"fmt"
 	"testing"
 
 	"github.com/eringen/gowebper/internal/bitwriter"
 	"github.com/eringen/gowebper/internal/huffman"
 )
+
+func TestHuffmanExtendedSymbols(t *testing.T) {
+	for _, symbols := range [][]int{{255}, {256}, {535}, {0, 255}, {0, 256}, {256, 535}} {
+		t.Run(fmt.Sprint(symbols), func(t *testing.T) {
+			builder := huffman.NewBuilder(536)
+			for _, symbol := range symbols {
+				builder.Add(symbol)
+			}
+			tree := builder.Build()
+			var buf bytes.Buffer
+			bw := bitwriter.New(&buf)
+			tree.WriteTo(bw)
+			tree.ZeroSingleSymbol()
+			for _, symbol := range symbols {
+				bw.WriteBits(tree.Codes[symbol], tree.Lengths[symbol])
+			}
+			bw.WriteBits(0xA5, 8)
+			if err := bw.Flush(); err != nil {
+				t.Fatal(err)
+			}
+			br := newBitReader(buf.Bytes())
+			decoded, err := readHuffTree(br, 536)
+			if err != nil {
+				t.Fatal(err)
+			}
+			for _, want := range symbols {
+				got, err := decoded.readSymbol(br)
+				if err != nil || got != want {
+					t.Fatalf("symbol: got %d, %v; want %d", got, err, want)
+				}
+			}
+			if got := br.readBits(8); got != 0xA5 {
+				t.Fatalf("tree consumed the wrong number of bits: marker %#x", got)
+			}
+		})
+	}
+}
 
 // buildSimpleVP8L builds a minimal VP8L bitstream for a w×h image containing
 // the given ARGB pixels using literal-only encoding (no transforms, no LZ77).
@@ -169,7 +207,9 @@ func TestDecode_transparent(t *testing.T) {
 	}
 	// Check using direct NRGBA access.
 	type nrgbaer interface {
-		NRGBAAt(x, y int) interface{ RGBA() (uint32, uint32, uint32, uint32) }
+		NRGBAAt(x, y int) interface {
+			RGBA() (uint32, uint32, uint32, uint32)
+		}
 	}
 	r, g, bv, a := img.At(0, 0).RGBA()
 	_ = r
