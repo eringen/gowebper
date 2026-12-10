@@ -1,0 +1,32 @@
+name: test
+
+on:
+  push:
+    branches: [main]
+    tags: ['v*']
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    strategy:
+      matrix:
+        go: ['1.23.x', 'stable']
+    env:
+      CGO_ENABLED: '0'
+      GOWEBPER_REQUIRE_LIBWEBP: '1'
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff # v5
+        with:
+          go-version: ${{ matrix.go }}
+          cache: false
+      - name: Install independent test decoder
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y webp
+      - run: go test ./...
+      - run: go vet ./...
