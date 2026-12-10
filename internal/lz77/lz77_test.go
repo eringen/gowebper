@@ -240,3 +240,19 @@ func decodeTokens(tokens []Token, width int) []uint32 {
 	}
 	return out
 }
+
+func TestSpatialCodesMatchSpecification(t *testing.T) {
+	const width = 64
+	table := buildSpatialTable(width)
+	// Selected entries from the VP8L distance map, not an encoder/decoder
+	// round trip: the old copies agreed with each other but not with WebP.
+	for _, tc := range []struct{ dx, dy, code int }{
+		{1, 7, 75}, {4, 6, 81}, {-4, 6, 82}, {5, 6, 93},
+		{6, 5, 95}, {7, 7, 117}, {-7, 7, 118}, {8, 6, 119},
+	} {
+		distance := tc.dy*width + tc.dx
+		if got := linearToVP8LDist(distance, table); got != tc.code {
+			t.Errorf("distance %d: got plane code %d, want %d", distance, got, tc.code)
+		}
+	}
+}

@@ -182,10 +182,9 @@ func (e *Encoder) encodeVP8L(pixels []uint32, width, height int, hasAlpha bool) 
 	// Attempt palette transform at all levels.
 	palApplied, palette := tryPaletteTransform(bw, work, width, height)
 	if palApplied {
-		// After palette transform, image is index-mapped.
-		// The "width" for further encoding uses the packed index stream.
-		// For simplicity we encode the index stream directly as a VP8L image.
-		// The pixel data in work[] has indices in the G channel.
+		// Small palettes pack multiple indices into each green byte. The main
+		// stream uses the reduced width; the header keeps the original size.
+		work, width = packPaletteIndices(work, width, height, len(palette))
 		// Terminate transforms.
 		bw.WriteBits(0, 1)
 
@@ -199,7 +198,6 @@ func (e *Encoder) encodeVP8L(pixels []uint32, width, height int, hasAlpha bool) 
 		// Encode index stream with Huffman (no LZ77 for palette mode now).
 		encodePixelStream(bw, work, width, height, 0, nil)
 
-		_ = palette
 	} else {
 		// Apply transforms according to level.
 		if cfg.useSubGreen {
@@ -346,7 +344,6 @@ func encodePixelStream(bw *bitwriter.BitWriter, pixels []uint32, width, height, 
 	}
 }
 
-
 // writeTokenStream writes an LZ77+literal token stream using the provided Huffman trees.
 func writeTokenStream(bw *bitwriter.BitWriter, tokens []lz77.Token,
 	gTree, rTree, bTree, aTree, dTree *huffman.Tree) {
@@ -424,18 +421,47 @@ func tryPaletteTransform(bw *bitwriter.BitWriter, pixels []uint32, width, height
 	// Replace pixels with palette indices (in G channel).
 	for i, p := range pixels {
 		idx := colorMap[p]
-		pixels[i] = uint32(idx) << 8
+		pixels[i] = 0xFF000000 | uint32(idx)<<8
 	}
 
 	return true, palette
+}
+
+// packPaletteIndices bundles indices in-place, restarting on each row. VP8L
+// requires 8, 4 or 2 indices per green byte for palettes of <=2, <=4 or <=16.
+func packPaletteIndices(pixels []uint32, width, height, paletteSize int) ([]uint32, int) {
+	pixelsPerByte := 1
+	switch {
+	case paletteSize <= 2:
+		pixelsPerByte = 8
+	case paletteSize <= 4:
+		pixelsPerByte = 4
+	case paletteSize <= 16:
+		pixelsPerByte = 2
+	default:
+		return pixels, width
+	}
+	bitsPerIndex := 8 / pixelsPerByte
+	packedWidth := (width + pixelsPerByte - 1) / pixelsPerByte
+	for y := 0; y < height; y++ {
+		for x := 0; x < width; x += pixelsPerByte {
+			packed := uint32(0xFF000000)
+			for k := 0; k < pixelsPerByte && x+k < width; k++ {
+				index := (pixels[y*width+x+k] >> 8) & 0xFF
+				packed |= index << (8 + k*bitsPerIndex)
+			}
+			pixels[y*packedWidth+x/pixelsPerByte] = packed
+		}
+	}
+	return pixels[:packedWidth*height], packedWidth
 }
 
 // writePredictorTransform applies the predictor transform and emits its header.
 func writePredictorTransform(bw *bitwriter.BitWriter, pixels []uint32, width, height, tileBits int) {
 	bw.WriteBits(uint32(tileBits-2), 3)
 
-	tileW := (width + (1<<tileBits) - 1) >> tileBits
-	tileH := (height + (1<<tileBits) - 1) >> tileBits
+	tileW := (width + (1 << tileBits) - 1) >> tileBits
+	tileH := (height + (1 << tileBits) - 1) >> tileBits
 	tileModes := transform.BuildPredictorModes(pixels, width, height, tileBits)
 
 	// Encode tile modes as a mini VP8L image (G channel holds mode 0..13).
@@ -455,15 +481,16 @@ func writePredictorTransform(bw *bitwriter.BitWriter, pixels []uint32, width, he
 func writeCrossColorTransform(bw *bitwriter.BitWriter, pixels []uint32, width, height, tileBits int) {
 	bw.WriteBits(uint32(tileBits-2), 3)
 
-	tileW := (width + (1<<tileBits) - 1) >> tileBits
-	tileH := (height + (1<<tileBits) - 1) >> tileBits
+	tileW := (width + (1 << tileBits) - 1) >> tileBits
+	tileH := (height + (1 << tileBits) - 1) >> tileBits
 	tileMultipliers := transform.BuildCrossColorMultipliers(pixels, width, height, tileBits)
 
 	// Encode multiplier map as mini VP8L image.
 	tilePix := make([]uint32, tileW*tileH)
 	for i, m := range tileMultipliers {
-		// m is packed as (greenToRed<<16 | greenToBlue) in the ARGB word.
-		tilePix[i] = 0xFF000000 | m
+		// VP8L stores green-to-red in B, green-to-blue in G, and red-to-blue
+		// in R. Our internal multipliers do not use red-to-blue (zero).
+		tilePix[i] = 0xFF000000 | (m&0xFF)<<8 | (m>>16)&0xFF
 	}
 
 	writeMiniImage(bw, tilePix, tileW, tileH)

@@ -142,3 +142,14 @@ func TestBuildPredictorModes_noModification(t *testing.T) {
 		}
 	}
 }
+
+func TestPredictorSpecBordersAndTies(t *testing.T) {
+	pixels := []uint32{0xFF010203, 0xFF040506, 0xFF070809, 0xFF102030, 0xFF405060, 0}
+	if got := computePredictor(3, 2, 1, 3, pixels); got != pixels[3] {
+		t.Errorf("right-edge top-right: got %#x, want %#x", got, pixels[3])
+	}
+	const left, top, topLeft = uint32(0xFF010000), uint32(0xFF000001), uint32(0xFF000000)
+	if got := selectPredictor(left, top, topLeft); got != top {
+		t.Errorf("Select tie: got %#x, want top %#x", got, top)
+	}
+}

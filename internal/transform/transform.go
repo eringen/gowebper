@@ -215,7 +215,8 @@ func computePredictor(mode, x, y, width int, pix []uint32) uint32 {
 		return 0xFF000000
 	}
 	topRight := func() uint32 {
-		if y > 0 && x+1 < width {
+		if y > 0 {
+			// At the right edge, VP8L uses the first pixel of the current row.
 			return pix[(y-1)*width+x+1]
 		}
 		return top()
@@ -278,7 +279,7 @@ func selectPredictor(left, top, topLeft uint32) uint32 {
 		abs8i(top>>8, topLeft>>8) + abs8i(top, topLeft)
 	pTop := abs8i(left>>24, topLeft>>24) + abs8i(left>>16, topLeft>>16) +
 		abs8i(left>>8, topLeft>>8) + abs8i(left, topLeft)
-	if pLeft <= pTop {
+	if pLeft < pTop {
 		return left
 	}
 	return top

@@ -303,7 +303,7 @@ func readNormalHuffTree(br *bitReader, alphabetSize int) (*huffTree, error) {
 }
 
 // VP8L spatial distance table (code -> (dx, dy)).
-// The first 120 codes have explicit offsets; beyond 120 the offset is code-120+1 pixels back.
+// The first 120 codes have explicit offsets; beyond 120 the offset is code-120 pixels back.
 var distTable = [120][2]int{
 	{0, 1}, {1, 0}, {1, 1}, {-1, 1}, {0, 2}, {2, 0}, {1, 2}, {-1, 2},
 	{2, 1}, {-2, 1}, {2, 2}, {-2, 2}, {0, 3}, {3, 0}, {1, 3}, {-1, 3},
@@ -314,12 +314,12 @@ var distTable = [120][2]int{
 	{4, 4}, {-4, 4}, {3, 5}, {-3, 5}, {5, 3}, {-5, 3}, {0, 6}, {6, 0},
 	{1, 6}, {-1, 6}, {6, 1}, {-6, 1}, {2, 6}, {-2, 6}, {6, 2}, {-6, 2},
 	{4, 5}, {-4, 5}, {5, 4}, {-5, 4}, {3, 6}, {-3, 6}, {6, 3}, {-6, 3},
-	{0, 7}, {7, 0}, {4, 6}, {-4, 6}, {6, 4}, {-6, 4}, {1, 7}, {-1, 7},
-	{5, 5}, {-5, 5}, {7, 1}, {-7, 1}, {2, 7}, {-2, 7}, {7, 2}, {-7, 2},
-	{3, 7}, {-3, 7}, {7, 3}, {-7, 3}, {6, 5}, {-6, 5}, {5, 6}, {-5, 6},
+	{0, 7}, {7, 0}, {1, 7}, {-1, 7}, {5, 5}, {-5, 5}, {7, 1}, {-7, 1},
+	{4, 6}, {-4, 6}, {6, 4}, {-6, 4}, {2, 7}, {-2, 7}, {7, 2}, {-7, 2},
+	{3, 7}, {-3, 7}, {7, 3}, {-7, 3}, {5, 6}, {-5, 6}, {6, 5}, {-6, 5},
 	{8, 0}, {4, 7}, {-4, 7}, {7, 4}, {-7, 4}, {8, 1}, {8, 2}, {6, 6},
 	{-6, 6}, {8, 3}, {5, 7}, {-5, 7}, {7, 5}, {-7, 5}, {8, 4}, {6, 7},
-	{-6, 7}, {7, 6}, {-7, 6}, {8, 5}, {8, 6}, {7, 7}, {-7, 7}, {8, 7},
+	{-6, 7}, {7, 6}, {-7, 6}, {8, 5}, {7, 7}, {-7, 7}, {8, 6}, {8, 7},
 }
 
 // Transform types.
@@ -331,7 +331,8 @@ const (
 )
 
 type transform struct {
-	kind int
+	kind  int
+	width int // width before this transform (palette packing can reduce it)
 	// For predictor and cross-color: tile size bits and mode map (as G channel).
 	tileBits int
 	data     []uint32 // decoded as mini VP8L image
@@ -361,7 +362,7 @@ func decodeVP8L(data []byte) (image.Image, error) {
 	var transforms []transform
 	for br.readBit() == 1 {
 		kind := int(br.readBits(2))
-		tr := transform{kind: kind}
+		tr := transform{kind: kind, width: width}
 		switch kind {
 		case transformSubGreen:
 			// No data.
@@ -387,6 +388,8 @@ func decodeVP8L(data []byte) (image.Image, error) {
 				palette[i] = addARGB(palette[i-1], deltaPal[i])
 			}
 			tr.palette = palette
+			pixelsPerByte := 8 / paletteIndexBits(palSize)
+			width = (width + pixelsPerByte - 1) / pixelsPerByte
 		}
 		transforms = append(transforms, tr)
 	}
@@ -402,6 +405,7 @@ func decodeVP8L(data []byte) (image.Image, error) {
 	// Apply transforms in reverse order.
 	for i := len(transforms) - 1; i >= 0; i-- {
 		tr := &transforms[i]
+		width = tr.width
 		switch tr.kind {
 		case transformSubGreen:
 			applySubGreenInverse(pixels, width, height)
@@ -657,7 +661,7 @@ func getPrediction(mode, x, y, width int, pixels []uint32) uint32 {
 		return 0xFF000000
 	}
 	topRight := func() uint32 {
-		if y > 0 && x+1 < width {
+		if y > 0 {
 			return pixels[(y-1)*width+x+1]
 		}
 		return top()
@@ -713,7 +717,7 @@ func selectPredictor(left, top, topLeft uint32) uint32 {
 		abs8(top>>8, topLeft>>8) + abs8(top, topLeft))
 	pTop := int32(abs8(left>>24, topLeft>>24) + abs8(left>>16, topLeft>>16) +
 		abs8(left>>8, topLeft>>8) + abs8(left, topLeft))
-	if pLeft <= pTop {
+	if pLeft < pTop {
 		return left
 	}
 	return top
@@ -728,7 +732,11 @@ func abs8(a, b uint32) int32 {
 }
 
 func clampAddSubFull(left, top, topLeft uint32) uint32 {
-	return clampedAdd4(left, top, ^topLeft+1)
+	ra := clamp8i(int32(left>>24&0xFF) + int32(top>>24&0xFF) - int32(topLeft>>24&0xFF))
+	rr := clamp8i(int32(left>>16&0xFF) + int32(top>>16&0xFF) - int32(topLeft>>16&0xFF))
+	rg := clamp8i(int32(left>>8&0xFF) + int32(top>>8&0xFF) - int32(topLeft>>8&0xFF))
+	rb := clamp8i(int32(left&0xFF) + int32(top&0xFF) - int32(topLeft&0xFF))
+	return ra<<24 | rr<<16 | rg<<8 | rb
 }
 
 func clampAddSubHalf(avg, topLeft uint32) uint32 {
@@ -736,14 +744,6 @@ func clampAddSubHalf(avg, topLeft uint32) uint32 {
 	rr := clamp8i(int32(avg>>16&0xFF) + (int32(avg>>16&0xFF)-int32(topLeft>>16&0xFF))/2)
 	rg := clamp8i(int32(avg>>8&0xFF) + (int32(avg>>8&0xFF)-int32(topLeft>>8&0xFF))/2)
 	rb := clamp8i(int32(avg&0xFF) + (int32(avg&0xFF)-int32(topLeft&0xFF))/2)
-	return ra<<24 | rr<<16 | rg<<8 | rb
-}
-
-func clampedAdd4(a, b, c uint32) uint32 {
-	ra := clamp8i(int32(a>>24&0xFF) + int32(b>>24&0xFF) + int32(c>>24&0xFF))
-	rr := clamp8i(int32(a>>16&0xFF) + int32(b>>16&0xFF) + int32(c>>16&0xFF))
-	rg := clamp8i(int32(a>>8&0xFF) + int32(b>>8&0xFF) + int32(c>>8&0xFF))
-	rb := clamp8i(int32(a&0xFF) + int32(b&0xFF) + int32(c&0xFF))
 	return ra<<24 | rr<<16 | rg<<8 | rb
 }
 
@@ -765,42 +765,49 @@ func applyCrossColorInverse(pixels []uint32, width, height, tileBits int, tileDa
 			tx := x >> tileBits
 			ty := y >> tileBits
 			m := tileData[ty*tileW+tx]
-			greenToRed := int8(m >> 16)
-			greenToBlue := int8(m)
+			greenToRed := int8(m)
+			greenToBlue := int8(m >> 8)
+			redToBlue := int8(m >> 16)
 
 			p := pixels[y*width+x]
-			g := int32(uint8(p >> 8))
+			g := int32(int8(p >> 8))
 			r := uint8(p>>16) + uint8(int32(greenToRed)*g>>5)
-			b := uint8(p) + uint8(int32(greenToBlue)*g>>5)
+			b := uint8(p) + uint8(int32(greenToBlue)*g>>5) + uint8(int32(redToBlue)*int32(int8(r))>>5)
 			pixels[y*width+x] = (p & 0xFF00FF00) | uint32(r)<<16 | uint32(b)
 		}
 	}
 }
 
 func applyPaletteInverse(pixels []uint32, width, height int, palette []uint32) ([]uint32, error) {
-	palSize := len(palette)
-	bits := 0
-	for (1 << bits) < palSize {
-		bits++
-	}
-	if bits == 0 {
-		bits = 1
-	}
+	bits := paletteIndexBits(len(palette))
 	pixPerByte := 8 / bits
-	_ = pixPerByte
+	packedWidth := (width + pixPerByte - 1) / pixPerByte
+	mask := uint32(1<<bits) - 1
 
 	out := make([]uint32, width*height)
 	for y := 0; y < height; y++ {
 		for x := 0; x < width; x++ {
-			packed := pixels[y*width+x]
-			idx := int(packed >> 8 & 0xFF)
-			if idx >= palSize {
-				return nil, fmt.Errorf("vp8ldec: palette index %d >= palette size %d", idx, palSize)
+			packed := pixels[y*packedWidth+x/pixPerByte]
+			idx := int((packed >> (8 + (x%pixPerByte)*bits)) & mask)
+			if idx < len(palette) {
+				out[y*width+x] = palette[idx]
 			}
-			out[y*width+x] = palette[idx]
 		}
 	}
 	return out, nil
+}
+
+func paletteIndexBits(size int) int {
+	switch {
+	case size <= 2:
+		return 1
+	case size <= 4:
+		return 2
+	case size <= 16:
+		return 4
+	default:
+		return 8
+	}
 }
 
 func max1(a int) int {
